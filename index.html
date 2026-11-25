@@ -827,7 +827,7 @@ input.addEventListener('change',async()=>{
             const kind=classifySourcePage(text);
             if(!kind){
               throw new Error(
-                `Formato non riconosciuto: ${file.name}, pagina ${pageNumber}. Sono supportati i PDF originali InPost, Poste Italiane, BRT e DPD con istruzioni, oppure i PDF già creati dalla versione 6 o 7.`
+                `Formato non riconosciuto: ${file.name}, pagina ${pageNumber}. Sono supportati i PDF originali InPost, Poste Italiane RTZ, DHL Parcel Connect, BRT e DPD con istruzioni, oppure i PDF già creati dalla versione 6 o 7.`
               );
             }
 
@@ -956,13 +956,19 @@ function classifySourcePage(text){
   const normalized=String(text || '').toLowerCase();
   if(normalized.includes('deposito') && normalized.includes('giro') && normalized.includes('mittente'))return 'inpost';
   if((normalized.includes("stampare l'etichetta") || normalized.includes('un rapido taglio') || normalized.includes('imballare tutto in modo sicuro')) && normalized.includes('order reference'))return 'instructions';
+  // DHL Parcel Connect: il PDF è già una singola etichetta (100 x 110 mm).
+  // Va mantenuta tutta la pagina, compresi i due codici a barre.
+  if(normalized.includes('dhl parcel connect') || (normalized.includes('dhl ecs') && normalized.includes('cmr')))return 'dhl';
+  // Il modello Poste RTZ / Vinted Go resta riconosciuto come etichetta Poste.
+  // Il ritaglio qui sotto comprende logo, QR code, indirizzi e codici a barre laterali.
   if(normalized.includes('www.poste.it') && normalized.includes('lettera di vettura') && (normalized.includes('punto poste') || normalized.includes('poste italiane')))return 'poste';
   if(normalized.includes('terms & conditions of services') || normalized.includes('www.dpd.com') || normalized.includes('brt s.p.a.'))return 'brt';
   return null;
 }
 
 function getSourceCrop(kind,width,height){
-  if(kind==='inpost')return null;
+  // InPost e DHL Parcel Connect sono già etichette complete: nessun ritaglio.
+  if(kind==='inpost' || kind==='dhl')return null;
   if(kind==='instructions')return {left:width*0.143277,bottom:height*(1-0.956942),right:width*0.856723,top:height*(1-0.620439)};
   if(kind==='brt')return {left:width*0.075427,bottom:height*(1-0.625973),right:width*0.542102,top:height*(1-0.175082)};
   if(kind==='poste')return {left:width*0.096004,bottom:height*0.600111,right:width*0.629107,top:height*0.938943};
