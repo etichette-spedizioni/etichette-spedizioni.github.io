@@ -827,7 +827,7 @@ input.addEventListener('change',async()=>{
             const kind=classifySourcePage(text);
             if(!kind){
               throw new Error(
-                `Formato non riconosciuto: ${file.name}, pagina ${pageNumber}. Sono supportati i PDF originali InPost, Poste Italiane RTZ, DHL Parcel Connect, BRT e DPD con istruzioni, oppure i PDF già creati dalla versione 6 o 7.`
+                `Formato non riconosciuto: ${file.name}, pagina ${pageNumber}. Sono supportati i PDF originali InPost, Poste Italiane RTZ, DHL Parcel Connect, BRT (anche formato compatto) e DPD con istruzioni, oppure i PDF già creati dalla versione 6 o 7.`
               );
             }
 
@@ -959,17 +959,24 @@ function classifySourcePage(text){
   // DHL Parcel Connect: il PDF è già una singola etichetta (100 x 110 mm).
   // Va mantenuta tutta la pagina, compresi i due codici a barre.
   if(normalized.includes('dhl parcel connect') || (normalized.includes('dhl ecs') && normalized.includes('cmr')))return 'dhl';
-  // Il modello Poste RTZ / Vinted Go resta riconosciuto come etichetta Poste.
-  // Il ritaglio qui sotto comprende logo, QR code, indirizzi e codici a barre laterali.
+  // Poste RTZ / Vinted Go: il ritaglio comprende logo, QR code, indirizzi e codici a barre.
   if(normalized.includes('www.poste.it') && normalized.includes('lettera di vettura') && (normalized.includes('punto poste') || normalized.includes('poste italiane')))return 'poste';
+  // BRT compatta: questa variante ha il logo in immagine (non nel testo PDF),
+  // ma si riconosce in modo affidabile dai campi Rif., KG. e MC.
+  if(/\brif\.\s*:/.test(normalized) && /\bkg\.\s*[0-9]/.test(normalized) && /\bmc\.\s*[0-9]/.test(normalized))return 'brtCompact';
+  // Modelli BRT/DPD già supportati dalla versione precedente.
   if(normalized.includes('terms & conditions of services') || normalized.includes('www.dpd.com') || normalized.includes('brt s.p.a.'))return 'brt';
   return null;
 }
 
 function getSourceCrop(kind,width,height){
-  // InPost e DHL Parcel Connect sono già etichette complete: nessun ritaglio.
+  // InPost e DHL Parcel Connect sono etichette complete: nessun ritaglio.
   if(kind==='inpost' || kind==='dhl')return null;
   if(kind==='instructions')return {left:width*0.143277,bottom:height*(1-0.956942),right:width*0.856723,top:height*(1-0.620439)};
+  // BRT compatta del 15/12/2026: include logo, intestazione, barcode, riferimento,
+  // data, mittente/destinatario e peso. Coordinate con 4 pt di margine su A4.
+  if(kind==='brtCompact')return {left:width*0.073411,bottom:height*0.634762,right:width*0.514199,top:height*0.851299};
+  // Ritaglio del formato BRT/DPD già supportato.
   if(kind==='brt')return {left:width*0.075427,bottom:height*(1-0.625973),right:width*0.542102,top:height*(1-0.175082)};
   if(kind==='poste')return {left:width*0.096004,bottom:height*0.600111,right:width*0.629107,top:height*0.938943};
   throw new Error('Tipo di etichetta non gestito.');
@@ -1004,12 +1011,14 @@ function halfBox(slot){
 
 function fitInBox(embedded,box,options={}){
   const allowRotate=options.allowRotate??true;
+  const allowUpscale=options.allowUpscale??false;
   const maxShrink=options.maxShrink??0;
+  const maxScale=allowUpscale?Infinity:1;
   const choices=[{rotation:0,width:embedded.width,height:embedded.height}];
   if(allowRotate)choices.push({rotation:90,width:embedded.height,height:embedded.width});
   let best=null;
   for(const choice of choices){
-    const scale=Math.min(1,box.width/choice.width,box.height/choice.height);
+    const scale=Math.min(maxScale,box.width/choice.width,box.height/choice.height);
     if(scale<1-maxShrink-0.000001)continue;
     if(!best || scale>best.scale){
       best={rotation:choice.rotation,scale,width:choice.width*scale,height:choice.height*scale};
@@ -1045,7 +1054,15 @@ function compose(inpostLabels,otherLabels,out){
   const twoUpOnly=[];
   const standardQuadrant=quadrantBox(0);
   for(const entry of preparedOther){
-    const fit=fitInBox(entry.embedded,standardQuadrant,{allowRotate:true,maxShrink:MAX_QUADRANT_SHRINK});
+    // La BRT compatta è già orizzontale e, ritagliata correttamente, entra
+    // nel quadrante senza riduzione. La ingrandiamo solo quanto basta a
+    // sfruttare la larghezza disponibile, senza ruotarla né tagliarla.
+    const compactBrt=entry.item.kind==='brtCompact';
+    const fit=fitInBox(entry.embedded,standardQuadrant,{
+      allowRotate:!compactBrt,
+      allowUpscale:compactBrt,
+      maxShrink:MAX_QUADRANT_SHRINK
+    });
     if(fit){entry.fit=fit;quadrantEligible.push(entry);}
     else twoUpOnly.push(entry);
   }
